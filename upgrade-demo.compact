@@ -1,0 +1,66 @@
+// upgrade-demo.compact
+// A minimal versioned feature-flag registry compiled against pragma language_version >= 0.20.
+// Demonstrates correct Compact patterns after a Midnight SDK upgrade.
+//
+// 5 exported circuits — well under Lace's 13-circuit deployment limit.
+// Non-exported helpers (ownerKey, requireOwner) do NOT count toward the limit.
+
+pragma language_version >= 0.20;
+import CompactStandardLibrary;
+
+// ─── State ───────────────────────────────────────────────────────────────────
+
+export ledger owner: Bytes<32>;
+export ledger contractVersion: Bytes<32>;
+export ledger upgradeCount: Counter;
+export ledger featureFlags: Map<Bytes<32>, Boolean>;
+
+// ─── Witnesses ───────────────────────────────────────────────────────────────
+
+witness getOwnerSecret(): Bytes<32>;
+
+// ─── Non-exported helpers ────────────────────────────────────────────────────
+
+circuit ownerKey(): Bytes<32> {
+    return persistentHash<Vector<2, Bytes<32>>>([
+        pad(32, "registry:owner:v1"),
+        getOwnerSecret()
+    ]);
+}
+
+circuit requireOwner(): [] {
+    assert(disclose(ownerKey()) == owner, "Owner only");
+}
+
+// ─── Exported circuits ────────────────────────────────────────────────────────
+
+export circuit initialize(ownerPubkey: Bytes<32>): [] {       // 1
+    owner = disclose(ownerPubkey);
+}
+
+// Update the on-chain version tag after a contract upgrade.
+// newVersion is a Bytes<32> representation of the version string (e.g. pad(32, "2.0.0")).
+export circuit setVersion(newVersion: Bytes<32>): [] {        // 2
+    requireOwner();
+    contractVersion = disclose(newVersion);
+    upgradeCount.increment(1);
+}
+
+export circuit enableFlag(flagKey: Bytes<32>): [] {           // 3
+    requireOwner();
+    featureFlags.insert(disclose(flagKey), disclose(true));
+}
+
+export circuit disableFlag(flagKey: Bytes<32>): [] {          // 4
+    requireOwner();
+    featureFlags.insert(disclose(flagKey), disclose(false));
+}
+
+export circuit isFlagEnabled(flagKey: Bytes<32>): Boolean {   // 5
+    if (!featureFlags.member(disclose(flagKey))) {
+        return false;
+    }
+    return featureFlags.lookup(disclose(flagKey));
+}
+
+// Total exported circuits: 5 / 13 maximum.
